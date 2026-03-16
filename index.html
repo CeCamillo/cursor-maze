@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maze Runner</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f8f7f4;
+    --surface: #ffffff;
+    --text: #2C2C2A;
+    --text-sec: #888780;
+    --text-hint: #B4B2A9;
+    --border: rgba(0,0,0,0.12);
+    --accent: #7F77DD;
+    --accent-light: rgba(175,169,236,0.2);
+    --accent-glow: rgba(127,119,221,0.2);
+    --start: #5DCAA5;
+    --end: #F09595;
+    --wall: #2C2C2A;
+    --win-overlay: rgba(255,255,255,0.75);
+    --win-title: #3C3489;
+    --win-sub: #534AB7;
+    --status-active: #534AB7;
+    --status-fail: #E24B4A;
+    --status-win: #1D9E75;
+    --maze-bg: #ffffff;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111111;
+      --surface: #1a1a1a;
+      --text: #e8e6df;
+      --text-sec: #888780;
+      --text-hint: #5F5E5A;
+      --border: rgba(255,255,255,0.12);
+      --accent-light: rgba(175,169,236,0.15);
+      --accent-glow: rgba(127,119,221,0.3);
+      --wall: #B4B2A9;
+      --win-overlay: rgba(0,0,0,0.65);
+      --win-title: #EEEDFE;
+      --win-sub: #AFA9EC;
+      --status-active: #AFA9EC;
+      --maze-bg: #1a1a1a;
+    }
+  }
+
+  body {
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+
+  .container {
+    width: 100%;
+    max-width: 600px;
+  }
+
+  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+
+  .subtitle { font-size: 13px; color: var(--text-sec); margin-bottom: 20px; }
+
+  .controls {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px; margin-bottom: 10px;
+  }
+
+  .controls-left, .controls-right {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .controls-right { gap: 16px; }
+
+  label { font-size: 13px; color: var(--text-sec); }
+
+  select {
+    font-size: 13px; padding: 5px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); cursor: pointer; outline: none;
+  }
+  select:hover { border-color: var(--text-sec); }
+
+  button {
+    font-size: 13px; padding: 5px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); cursor: pointer;
+    transition: background 0.15s, transform 0.1s;
+  }
+  button:hover { background: var(--bg); }
+  button:active { transform: scale(0.97); }
+
+  #timer { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  #deaths { font-size: 13px; color: var(--text-sec); }
+  #status {
+    text-align: center; font-size: 14px; font-weight: 500;
+    min-height: 22px; margin-bottom: 8px; color: var(--text-sec);
+  }
+
+  canvas {
+    width: 100%; border-radius: 10px;
+    border: 1px solid var(--border); cursor: none; display: block;
+  }
+
+  .hint { margin-top: 10px; font-size: 12px; color: var(--text-hint); text-align: center; }
+  .best-time { font-size: 13px; color: var(--accent); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Maze runner</h1>
+  <p class="subtitle">Navigate from green to red with your mouse — don't touch the walls.</p>
+  <div class="controls">
+    <div class="controls-left">
+      <label for="diff">Difficulty</label>
+      <select id="diff">
+        <option value="10">Easy</option>
+        <option value="15" selected>Medium</option>
+        <option value="22">Hard</option>
+        <option value="30">Insane</option>
+      </select>
+      <button id="newBtn">New maze</button>
+    </div>
+    <div class="controls-right">
+      <span id="best" class="best-time"></span>
+      <span id="timer">0.0s</span>
+      <span id="deaths">Walls hit: 0</span>
+    </div>
+  </div>
+  <div id="status">Move your cursor to the green start zone</div>
+  <canvas id="c"></canvas>
+  <p class="hint">Touch a wall or leave the canvas and you're sent back to start.</p>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const diffSel = document.getElementById('diff');
+const newBtn = document.getElementById('newBtn');
+const timerEl = document.getElementById('timer');
+const deathsEl = document.getElementById('deaths');
+const statusEl = document.getElementById('status');
+const bestEl = document.getElementById('best');
+
+let cols, rows, cellSize, maze, playerActive = false, gameWon = false;
+let startTime = 0, deaths = 0, timerRAF = 0, running = false;
+let mouseX = -100, mouseY = -100;
+const visitedCells = new Set();
+const bestTimes = {};
+
+function getStyles() {
+  const s = getComputedStyle(document.documentElement);
+  const g = k => s.getPropertyValue(k).trim();
+  return {
+    wall: g('--wall'), bg: g('--maze-bg'), trail: g('--accent-light'),
+    start: g('--start'), end: g('--end'), player: g('--accent'),
+    glow: g('--accent-glow'), overlay: g('--win-overlay'),
+    winTitle: g('--win-title'), winSub: g('--win-sub'),
+  };
+}
+
+function initMaze() {
+  const size = parseInt(diffSel.value);
+  cols = size; rows = size;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = rect.width * dpr;
+  canvas.width = w;
+  cellSize = Math.floor(w / cols);
+  canvas.height = cellSize * rows;
+  canvas.style.height = (cellSize * rows / dpr) + 'px';
+
+  maze = [];
+  for (let r = 0; r < rows; r++) {
+    maze[r] = [];
+    for (let c = 0; c < cols; c++)
+      maze[r][c] = { top: true, right: true, bottom: true, left: true, visited: false };
+  }
+
+  const stack = [];
+  let cur = { r: 0, c: 0 };
+  maze[0][0].visited = true;
+  let vc = 1;
+  const total = rows * cols;
+
+  while (vc < total) {
+    const nb = [];
+    const { r, c } = cur;
+    if (r > 0 && !maze[r-1][c].visited) nb.push({ r: r-1, c, dir: 'top' });
+    if (r < rows-1 && !maze[r+1][c].visited) nb.push({ r: r+1, c, dir: 'bottom' });
+    if (c > 0 && !maze[r][c-1].visited) nb.push({ r, c: c-1, dir: 'left' });
+    if (c < cols-1 && !maze[r][c+1].visited) nb.push({ r, c: c+1, dir: 'right' });
+
+    if (nb.length > 0) {
+      const next = nb[Math.floor(Math.random() * nb.length)];
+      stack.push(cur);
+      if (next.dir === 'top') { maze[r][c].top = false; maze[next.r][next.c].bottom = false; }
+      if (next.dir === 'bottom') { maze[r][c].bottom = false; maze[next.r][next.c].top = false; }
+      if (next.dir === 'left') { maze[r][c].left = false; maze[next.r][next.c].right = false; }
+      if (next.dir === 'right') { maze[r][c].right = false; maze[next.r][next.c].left = false; }
+      cur = { r: next.r, c: next.c };
+      maze[cur.r][cur.c].visited = true;
+      vc++;
+    } else {
+      cur = stack.pop();
+    }
+  }
+
+  playerActive = false; gameWon = false; deaths = 0; running = false;
+  deathsEl.textContent = 'Walls hit: 0';
+  timerEl.textContent = '0.0s';
+  statusEl.textContent = 'Move your cursor to the green start zone';
+  statusEl.style.color = 'var(--text-sec)';
+  visitedCells.clear();
+  cancelAnimationFrame(timerRAF);
+  updateBest();
+  draw();
+}
+
+function updateBest() {
+  const key = diffSel.value;
+  bestEl.textContent = bestTimes[key] ? 'Best: ' + bestTimes[key].toFixed(1) + 's' : '';
+}
+
+function draw() {
+  const S = getStyles();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = S.bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  visitedCells.forEach(key => {
+    const [r, c] = key.split(',').map(Number);
+    ctx.fillStyle = S.trail;
+    ctx.fillRect(c * cellSize, r * cellSize, cellSize, cellSize);
+  });
+
+  const pad = cellSize * 0.15;
+  ctx.fillStyle = S.start;
+  ctx.beginPath(); ctx.roundRect(pad, pad, cellSize - pad*2, cellSize - pad*2, 4); ctx.fill();
+  ctx.fillStyle = S.end;
+  ctx.beginPath(); ctx.roundRect((cols-1)*cellSize + pad, (rows-1)*cellSize + pad, cellSize - pad*2, cellSize - pad*2, 4); ctx.fill();
+
+  const wallW = Math.max(2, cellSize * 0.08);
+  ctx.strokeStyle = S.wall; ctx.lineWidth = wallW; ctx.lineCap = 'round';
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = c * cellSize, y = r * cellSize, cell = maze[r][c];
+      if (cell.top) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + cellSize, y); ctx.stroke(); }
+      if (cell.right) { ctx.beginPath(); ctx.moveTo(x + cellSize, y); ctx.lineTo(x + cellSize, y + cellSize); ctx.stroke(); }
+      if (cell.bottom) { ctx.beginPath(); ctx.moveTo(x, y + cellSize); ctx.lineTo(x + cellSize, y + cellSize); ctx.stroke(); }
+      if (cell.left) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + cellSize); ctx.stroke(); }
+    }
+  }
+
+  if (playerActive && !gameWon) {
+    ctx.fillStyle = S.player;
+    ctx.beginPath(); ctx.arc(mouseX, mouseY, Math.max(3, cellSize * 0.18), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = S.glow;
+    ctx.beginPath(); ctx.arc(mouseX, mouseY, Math.max(5, cellSize * 0.28), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function isOnWall(px, py) {
+  const wallW = Math.max(3, cellSize * 0.1);
+  const hw = wallW / 2 + 1;
+  const gc = Math.floor(px / cellSize), gr = Math.floor(py / cellSize);
+  if (gc < 0 || gc >= cols || gr < 0 || gr >= rows) return true;
+  const lx = px - gc * cellSize, ly = py - gr * cellSize, cell = maze[gr][gc];
+  if (cell.top && ly < hw) return true;
+  if (cell.bottom && ly > cellSize - hw) return true;
+  if (cell.left && lx < hw) return true;
+  if (cell.right && lx > cellSize - hw) return true;
+  return false;
+}
+
+function resetPlayer() {
+  playerActive = false; deaths++;
+  deathsEl.textContent = 'Walls hit: ' + deaths;
+  statusEl.textContent = 'Wall hit! Return to the green start zone';
+  statusEl.style.color = 'var(--status-fail)';
+  running = false; cancelAnimationFrame(timerRAF);
+  visitedCells.clear(); draw();
+}
+
+function checkWin(px, py) {
+  const gc = Math.floor(px / cellSize), gr = Math.floor(py / cellSize);
+  if (gr === rows - 1 && gc === cols - 1) {
+    gameWon = true; running = false; cancelAnimationFrame(timerRAF);
+    const elapsed = (performance.now() - startTime) / 1000;
+    const key = diffSel.value;
+    if (!bestTimes[key] || elapsed < bestTimes[key]) bestTimes[key] = elapsed;
+    statusEl.textContent = 'You escaped in ' + elapsed.toFixed(1) + 's with ' + deaths + ' wall hits!';
+    statusEl.style.color = 'var(--status-win)';
+    updateBest(); draw();
+    const S = getStyles();
+    ctx.fillStyle = S.overlay;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = S.winTitle;
+    ctx.font = `600 ${Math.max(18, cellSize * 0.9)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(elapsed.toFixed(1) + 's', canvas.width / 2, canvas.height / 2 - cellSize * 0.4);
+    ctx.font = `${Math.max(12, cellSize * 0.45)}px system-ui, sans-serif`;
+    ctx.fillStyle = S.winSub;
+    ctx.fillText('Walls hit: ' + deaths, canvas.width / 2, canvas.height / 2 + cellSize * 0.5);
+  }
+}
+
+function updateTimer() {
+  if (!running) return;
+  timerEl.textContent = ((performance.now() - startTime) / 1000).toFixed(1) + 's';
+  timerRAF = requestAnimationFrame(updateTimer);
+}
+
+canvas.addEventListener('mousemove', (e) => {
+  if (gameWon) return;
+  const rect = canvas.getBoundingClientRect();
+  const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+  const px = (e.clientX - rect.left) * sx, py = (e.clientY - rect.top) * sy;
+  mouseX = px; mouseY = py;
+
+  if (!playerActive) {
+    const gc = Math.floor(px / cellSize), gr = Math.floor(py / cellSize);
+    if (gr === 0 && gc === 0 && !isOnWall(px, py)) {
+      playerActive = true; startTime = performance.now(); running = true;
+      statusEl.textContent = 'Go! Reach the red zone!';
+      statusEl.style.color = 'var(--status-active)';
+      updateTimer();
+    }
+    draw(); return;
+  }
+
+  if (isOnWall(px, py)) { resetPlayer(); return; }
+
+  const gc = Math.floor(px / cellSize), gr = Math.floor(py / cellSize);
+  if (gr >= 0 && gr < rows && gc >= 0 && gc < cols) visitedCells.add(gr + ',' + gc);
+  draw(); checkWin(px, py);
+});
+
+canvas.addEventListener('mouseleave', () => { if (playerActive && !gameWon) resetPlayer(); });
+diffSel.addEventListener('change', initMaze);
+newBtn.addEventListener('click', initMaze);
+window.addEventListener('resize', initMaze);
+initMaze();
+</script>
+</body>
+</html>
